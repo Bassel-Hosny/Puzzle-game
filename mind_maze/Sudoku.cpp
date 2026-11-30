@@ -1,228 +1,220 @@
 #include <algorithm>
 #include <iostream>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <sstream>
 #include <string>
 #include <vector>
 
-class Sudoku {
+template <typename T>
+class Grid {
+    T data_[9][9];
 public:
-    explicit Sudoku(int holes = 40) : holes_(holes), rng_(std::random_device{}()) {
-        newGame();
+    Grid() { fill(T()); }
+    void fill(T value) {
+        for (int r = 0; r < 9; ++r)
+            for (int c = 0; c < 9; ++c) data_[r][c] = value;
+    }
+    T get(int r, int c) const { return data_[r][c]; }
+    void set(int r, int c, T value) { data_[r][c] = value; }
+};
+
+
+class Board {
+    Grid<int>  cells_;   
+    Grid<bool> fixed_;   
+public:
+    int  get(int r, int c) const { return cells_.get(r, c); }
+    void set(int r, int c, int v) { cells_.set(r, c, v); }
+    bool isFixed(int r, int c) const { return fixed_.get(r, c); }
+
+    void lockClues() {                      
+        for (int r = 0; r < 9; ++r)
+            for (int c = 0; c < 9; ++c) fixed_.set(r, c, cells_.get(r, c) != 0);
     }
 
-    void run() {
-        std::cout << "=== Sudoku ===\n";
-        printHelp();
-        std::string line;
-        while (true) {
-            print();
-            if (isComplete()) {
-                std::cout << "Congratulations! You solved it!\n";
-                return;
-            }
-            std::cout << "> ";
-            if (!std::getline(std::cin, line)) return;
-            if (!handleCommand(line)) return;
+    bool canPlace(int r, int c, int v) const {
+        for (int i = 0; i < 9; ++i) {
+            if (i != c && cells_.get(r, i) == v) return false;   
+            if (i != r && cells_.get(i, c) == v) return false;   // same column
         }
-    }
-
-private:
-    static const int N = 9;
-    int board_[N][N];
-    int solution_[N][N];
-    bool fixed_[N][N];
-    int holes_;
-    std::mt19937 rng_;
-
-    // ---------- game setup ----------
-    void newGame() {
-        clear(board_);
-        fill();                       // build a full random valid grid
-        copy(solution_, board_);
-        removeCells();                // dig holes while keeping a unique solution
-        for (int r = 0; r < N; ++r)
-            for (int c = 0; c < N; ++c) fixed_[r][c] = board_[r][c] != 0;
-    }
-
-    static void clear(int g[N][N]) {
-        for (int r = 0; r < N; ++r)
-            for (int c = 0; c < N; ++c) g[r][c] = 0;
-    }
-
-    static void copy(int dst[N][N], const int src[N][N]) {
-        for (int r = 0; r < N; ++r)
-            for (int c = 0; c < N; ++c) dst[r][c] = src[r][c];
-    }
-
-    // ---------- rules ----------
-    // Is placing v at (r,c) legal? (ignores the cell itself)
-    bool isValid(const int g[N][N], int r, int c, int v) const {
-        for (int i = 0; i < N; ++i) {
-            if (i != c && g[r][i] == v) return false;
-            if (i != r && g[i][c] == v) return false;
-        }
-        int br = r / 3 * 3, bc = c / 3 * 3;
+        int br = r / 3 * 3, bc = c / 3 * 3;                      // same 3x3 box
         for (int i = br; i < br + 3; ++i)
             for (int j = bc; j < bc + 3; ++j)
-                if ((i != r || j != c) && g[i][j] == v) return false;
+                if ((i != r || j != c) && cells_.get(i, j) == v) return false;
         return true;
     }
 
-    bool findEmpty(const int g[N][N], int &r, int &c) const {
-        for (r = 0; r < N; ++r)
-            for (c = 0; c < N; ++c)
-                if (g[r][c] == 0) return true;
+    bool findEmpty(int &r, int &c) const {
+        for (r = 0; r < 9; ++r)
+            for (c = 0; c < 9; ++c)
+                if (cells_.get(r, c) == 0) return true;
         return false;
     }
+    bool isFull() const { int r, c; return !findEmpty(r, c); }
 
-    // ---------- generation / solving ----------
-    // Randomized backtracking: fills board_ completely.
-    bool fill() {
-        int r, c;
-        if (!findEmpty(board_, r, c)) return true;
-        int digits[N];
-        std::iota(digits, digits + N, 1);
-        std::shuffle(digits, digits + N, rng_);
-        for (int v : digits) {
-            if (isValid(board_, r, c, v)) {
-                board_[r][c] = v;
-                if (fill()) return true;
-                board_[r][c] = 0;
-            }
-        }
-        return false;
-    }
-
-    // Counts solutions of g, stopping at `limit`.
-    int countSolutions(int g[N][N], int limit) const {
-        int r, c;
-        if (!findEmpty(g, r, c)) return 1;
-        int count = 0;
-        for (int v = 1; v <= N && count < limit; ++v) {
-            if (isValid(g, r, c, v)) {
-                g[r][c] = v;
-                count += countSolutions(g, limit - count);
-                g[r][c] = 0;
-            }
-        }
-        return count;
-    }
-
-    void removeCells() {
-        std::vector<int> cells(N * N);
-        std::iota(cells.begin(), cells.end(), 0);
-        std::shuffle(cells.begin(), cells.end(), rng_);
-        int removed = 0;
-        for (int idx : cells) {
-            if (removed >= holes_) break;
-            int r = idx / N, c = idx % N;
-            int saved = board_[r][c];
-            board_[r][c] = 0;
-            int tmp[N][N];
-            copy(tmp, board_);
-            if (countSolutions(tmp, 2) != 1) board_[r][c] = saved;  // keep unique
-            else ++removed;
-        }
-    }
-
-    // ---------- UI ----------
     void print() const {
         std::cout << "\n    1 2 3   4 5 6   7 8 9\n";
-        for (int r = 0; r < N; ++r) {
+        for (int r = 0; r < 9; ++r) {
             if (r % 3 == 0) std::cout << "  +-------+-------+-------+\n";
             std::cout << r + 1 << " |";
-            for (int c = 0; c < N; ++c) {
+            for (int c = 0; c < 9; ++c) {
                 std::cout << ' ';
-                if (board_[r][c] == 0) std::cout << '.';
-                else std::cout << board_[r][c];
+                if (cells_.get(r, c) == 0) std::cout << '.';
+                else std::cout << cells_.get(r, c);
                 if (c % 3 == 2) std::cout << " |";
             }
             std::cout << '\n';
         }
         std::cout << "  +-------+-------+-------+\n";
     }
+};
 
-    static void printHelp() {
+
+class Solver {
+public:
+    static bool solve(Board &b) {
+        int r, c;
+        if (!b.findEmpty(r, c)) return true;          // nothing empty = solved
+        for (int v = 1; v <= 9; ++v) {
+            if (b.canPlace(r, c, v)) {
+                b.set(r, c, v);
+                if (solve(b)) return true;
+                b.set(r, c, 0);                       // undo and try the next number
+            }
+        }
+        return false;
+    }
+};
+
+class Level {
+public:
+    virtual ~Level() = default;
+    virtual std::string name() const = 0;   
+    virtual int holes() const = 0;          
+};
+class EasyLevel : public Level {
+public:
+    std::string name() const override { return "Easy"; }
+    int holes() const override { return 30; }
+};
+class MediumLevel : public Level {
+public:
+    std::string name() const override { return "Medium"; }
+    int holes() const override { return 40; }
+};
+class HardLevel : public Level {
+public:
+    std::string name() const override { return "Hard"; }
+    int holes() const override { return 50; }
+};
+
+class Generator {
+    std::mt19937 rng_{std::random_device{}()};
+
+    bool fillRandom(Board &b) {                       // random full valid grid
+        int r, c;
+        if (!b.findEmpty(r, c)) return true;
+        std::vector<int> digits(9);
+        std::iota(digits.begin(), digits.end(), 1);
+        std::shuffle(digits.begin(), digits.end(), rng_);
+        for (int v : digits) {
+            if (b.canPlace(r, c, v)) {
+                b.set(r, c, v);
+                if (fillRandom(b)) return true;
+                b.set(r, c, 0);
+            }
+        }
+        return false;
+    }
+public:
+    Board create(int holes) {
+        Board b;
+        fillRandom(b);
+        std::vector<int> cells(81);
+        std::iota(cells.begin(), cells.end(), 0);
+        std::shuffle(cells.begin(), cells.end(), rng_);
+        for (int i = 0; i < holes; ++i) b.set(cells[i] / 9, cells[i] % 9, 0);
+        b.lockClues();
+        return b;
+    }
+};
+
+class SudokuGame {
+    Board board_;
+    std::unique_ptr<Level> level_;
+    Generator generator_;
+
+    void chooseLevel() {
+        std::cout << "Level: 1) Easy  2) Medium  3) Hard : ";
+        std::string line;
+        std::getline(std::cin, line);
+        if (line == "1")      level_ = std::make_unique<EasyLevel>();
+        else if (line == "3") level_ = std::make_unique<HardLevel>();
+        else                  level_ = std::make_unique<MediumLevel>();
+        board_ = generator_.create(level_->holes()); 
+        std::cout << "Starting a " << level_->name() << " game.\n";
+    }
+
+    void help() const {
         std::cout << "Commands:\n"
-                  << "  <row> <col> <value>   place a number (value 0 clears the cell)\n"
-                  << "  h                     hint (fills one correct cell)\n"
-                  << "  s                     show the solution and quit\n"
+                  << "  <row> <col> <value>   place a number (0 clears a cell)\n"
+                  << "  h                     hint\n"
                   << "  n                     new game\n"
-                  << "  ?                     show this help\n"
                   << "  q                     quit\n";
     }
 
-    bool isComplete() const {
-        for (int r = 0; r < N; ++r)
-            for (int c = 0; c < N; ++c)
-                if (board_[r][c] != solution_[r][c]) return false;
-        return true;
-    }
-
-    // returns false when the game should end
-    bool handleCommand(const std::string &line) {
-        std::istringstream in(line);
-        std::string first;
-        if (!(in >> first)) return true;
-
-        if (first == "q") return false;
-        if (first == "?") { printHelp(); return true; }
-        if (first == "n") { newGame(); return true; }
-        if (first == "s") {
-            copy(board_, solution_);
-            print();
-            return false;
-        }
-        if (first == "h") { hint(); return true; }
-
-        int r, c, v;
-        try {
-            r = std::stoi(first);
-        } catch (...) {
-            std::cout << "Invalid command. Type ? for help.\n";
-            return true;
-        }
-        if (!(in >> c >> v)) {
-            std::cout << "Usage: <row> <col> <value>\n";
-            return true;
-        }
-        place(r - 1, c - 1, v);
-        return true;
-    }
-
     void place(int r, int c, int v) {
-        if (r < 0 || r >= N || c < 0 || c >= N || v < 0 || v > N) {
-            std::cout << "Row/col must be 1-9 and value 0-9.\n";
-            return;
-        }
-        if (fixed_[r][c]) {
-            std::cout << "That cell is part of the puzzle and can't be changed.\n";
-            return;
-        }
-        if (v != 0 && !isValid(board_, r, c, v)) {
-            std::cout << "Invalid move: " << v << " conflicts with its row, column or box.\n";
-            return;
-        }
-        board_[r][c] = v;
+        if (r < 0 || r > 8 || c < 0 || c > 8 || v < 0 || v > 9)
+            { std::cout << "Row/col must be 1-9 and value 0-9.\n"; return; }
+        if (board_.isFixed(r, c))
+            { std::cout << "That cell is part of the puzzle.\n"; return; }
+        if (v != 0 && !board_.canPlace(r, c, v))
+            { std::cout << "Invalid move: conflicts with row, column or box.\n"; return; }
+        board_.set(r, c, v);
     }
 
     void hint() {
-        std::vector<int> empty;
-        for (int r = 0; r < N; ++r)
-            for (int c = 0; c < N; ++c)
-                if (board_[r][c] != solution_[r][c]) empty.push_back(r * N + c);
-        if (empty.empty()) return;
-        int idx = empty[rng_() % empty.size()];
-        int r = idx / N, c = idx % N;
-        board_[r][c] = solution_[r][c];
-        std::cout << "Hint: cell (" << r + 1 << ", " << c + 1 << ") = " << board_[r][c] << "\n";
+        Board copy = board_;               
+        if (!Solver::solve(copy)) {
+            std::cout << "No solution from here. Clear some of your numbers.\n";
+            return;
+        }
+        int r, c;
+        board_.findEmpty(r, c);
+        board_.set(r, c, copy.get(r, c));
+        std::cout << "Hint: row " << r + 1 << ", col " << c + 1
+                  << " = " << board_.get(r, c) << "\n";
+    }
+
+public:
+    void run() {
+        std::cout << "=== Sudoku ===\n";
+        chooseLevel();
+        help();
+        std::string line;
+        while (true) {
+            board_.print();
+            if (board_.isFull()) { std::cout << "Congratulations! You solved it!\n"; return; }
+            std::cout << "> ";
+            if (!std::getline(std::cin, line)) return;
+            std::istringstream in(line);
+            std::string first;
+            if (!(in >> first)) continue;
+            if (first == "q") return;
+            if (first == "n") { chooseLevel(); continue; }
+            if (first == "h") { hint(); continue; }
+            int r, c, v;
+            try { r = std::stoi(first); } catch (...) { std::cout << "Unknown command.\n"; continue; }
+            if (!(in >> c >> v)) { std::cout << "Usage: <row> <col> <value>\n"; continue; }
+            place(r - 1, c - 1, v);
+        }
     }
 };
 
 int main() {
-    Sudoku game(40);   // number of empty cells (more = harder)
+    SudokuGame game;
     game.run();
     return 0;
 }
